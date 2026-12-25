@@ -1,6 +1,17 @@
 import os
+import runpy
+import sys
+from typing import Any
 
-from kitty.fast_data_types import Screen, get_boss, get_options, wcswidth
+from kitty.fast_data_types import (
+    GLFW_MOUSE_BUTTON_LEFT,
+    GLFW_PRESS,
+    GLFW_RELEASE,
+    Screen,
+    get_boss,
+    get_options,
+    wcswidth,
+)
 from kitty.tab_bar import (
     DrawData,
     ExtraData,
@@ -15,6 +26,11 @@ SESSION_ICON = ""
 DEFAULT_TITLE = "new tab"
 MAX_TITLE_CELLS = 20  # max display width of a tab title
 ELLIPSIS = "…"
+
+# This file is linked into the kitty config directory; the rest is next to the real one.
+_repo = os.path.dirname(os.path.realpath(__file__))
+SWITCHER = os.path.join(_repo, "target", "release", "kitty-esm-switcher")
+_shortcut = runpy.run_path(os.path.join(_repo, "shortcuts.py"))["shortcut"]
 
 _SHELLS = {"sh", "bash", "zsh", "fish", "dash", "ksh", "csh", "tcsh", "nu", "elvish"}
 _SHELLS.add(os.path.basename(os.environ.get("SHELL", "")))
@@ -64,7 +80,119 @@ def display_title(tab: TabBarData) -> str:
     return _truncate(title, MAX_TITLE_CELLS)
 
 
+def _buttons() -> dict[int, int]:
+    """First column of the session button in each tab bar that shows it, by the id of its screen.
+
+    Kept on kitty's Boss, because kitty can load this file more than once.
+    """
+    boss = get_boss()
+    if not hasattr(boss, "esm_buttons"):
+        boss.esm_buttons = {}
+    return boss.esm_buttons
+
+
+def _draw_right(screen: Screen, draw_data: DrawData, tab: TabBarData, text: str) -> None:
+    """Draw text at the right end, in the colors of the session block."""
+    inactive = tab._replace(is_active=False)
+    block, on_block = as_rgb(draw_data.tab_fg(inactive)), as_rgb(draw_data.tab_bg(inactive))
+    screen.cursor.x = screen.columns - wcswidth(text) - 1
+    screen.cursor.bold = screen.cursor.italic = False
+    screen.cursor.bg, screen.cursor.fg = 0, block
+    screen.draw("\ue0b6")
+    screen.cursor.bg, screen.cursor.fg = block, on_block
+    screen.draw(text)
+
+
+def _draw_right_end(
+    draw_data: DrawData, screen: Screen, tab: TabBarData, end: int, is_last: bool
+) -> None:
+    """Draw the result of a save or else the session button.
+
+    kitty erases what is right of the cursor after the last tab, so the cursor stays at the end
+    of the line then.
+    """
+    _buttons().pop(id(screen), None)
+    if screen.lines != 1 or get_options().tab_bar_align != "left":
+        return
+    # Set by watcher.py. It is drawn with every tab, over the tabs if there is no room, because
+    # the last tab is not drawn when the tab bar is full. kitty then puts " …" in the last cells.
+    if message := getattr(get_boss(), "esm_message", None):
+        text = _truncate(f" {message}", max(1, screen.columns // 2)) + "  "
+        _draw_right(screen, draw_data, tab, text)
+    elif is_last:
+        keys = _shortcut("kitty-esm-switcher")
+        text = f" Sessions {''.join(keys)} " if keys else " Sessions "
+        start = screen.columns - wcswidth(text) - 1
+        if end >= start:
+            return
+        _draw_right(screen, draw_data, tab, text)
+        _buttons()[id(screen)] = start
+    if not is_last:
+        screen.cursor.x = end
+
+
+def _handle_mouse(
+    original: Any, manager: Any, x: float, y: float, button: int, modifiers: int, action: int
+) -> None:
+    """Open the switcher on a click on the session button; pass on everything else."""
+    if button == GLFW_MOUSE_BUTTON_LEFT:
+        bar = manager.tab_bar
+        start = _buttons().get(id(bar.screen))
+        column = (x - bar.window_geometry.left) // bar.cell_width
+        on_button = start is not None and column >= start
+        if action == GLFW_PRESS:
+            manager.esm_button_pressed = on_button
+            if on_button:
+                return
+        elif action == GLFW_RELEASE and getattr(manager, "esm_button_pressed", False):
+            manager.esm_button_pressed = False
+            if on_button:
+                get_boss().launch("--type=overlay", "--allow-remote-control", SWITCHER)
+            return
+    original(manager, x, y, button, modifiers, action)
+
+
+def _install_mouse_handler() -> None:
+    # kitty has no public way to react to clicks in a custom tab bar. Without this the button only
+    # shows the shortcut.
+    try:
+        from kitty.tabs import TabManager
+
+        # kitty runs this file again when the config is reloaded; always wrap its own handler.
+        current = TabManager.handle_tab_bar_mouse
+        original = getattr(current, "esm_original", current)
+
+        def handle_tab_bar_mouse(self: Any, *args: Any) -> None:
+            _handle_mouse(original, self, *args)
+
+        handle_tab_bar_mouse.esm_original = original  # type: ignore[attr-defined]
+        TabManager.handle_tab_bar_mouse = handle_tab_bar_mouse
+    except Exception as err:
+        print(f"The session button cannot be clicked: {err}", file=sys.stderr)
+
+
+_install_mouse_handler()
+
+
 def draw_tab(
+    draw_data: DrawData,
+    screen: Screen,
+    tab: TabBarData,
+    before: int,
+    max_tab_length: int,
+    index: int,
+    is_last: bool,
+    extra_data: ExtraData,
+) -> int:
+    end = _draw_tab(
+        draw_data, screen, tab, before, max_tab_length, index, is_last, extra_data
+    )
+    if not extra_data.for_layout:
+        _draw_right_end(draw_data, screen, tab, end, is_last)
+    return end
+
+
+def _draw_tab(
     draw_data: DrawData,
     screen: Screen,
     tab: TabBarData,
@@ -78,7 +206,10 @@ def draw_tab(
 
     if index == 1:
         session_name = tab.active_session_name or tab.session_name or "no session"
-        session_title = f"{SESSION_ICON} {session_name}"
+        # Keep at least half of the bar for the tabs. The block adds 4 cells to its title.
+        session_title = _truncate(
+            f"{SESSION_ICON} {session_name}", max(1, screen.columns // 2 - 4)
+        )
 
         session_tab = tab._replace(
             title=session_title,

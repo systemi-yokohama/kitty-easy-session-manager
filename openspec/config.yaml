@@ -3,7 +3,7 @@ schema: spec-driven
 context: |
   Kitty Easy Session Manager (ESM): a small session manager for the kitty terminal.
   Tech stack: Rust (kitty-esm-switcher, an fzf-based picker), Python (watcher.py, tab_bar.py
-  running inside kitty). Targets kitty 0.48.x; currently macOS-only (osascript notifications).
+  running inside kitty; extras/ is optional and separate). Targets kitty 0.47.x and 0.48.x; currently macOS-only (osascript notifications).
   Integration lives in the user's ~/.config/kitty/kitty.conf (key maps, `watcher`,
   `tab_bar_filter session:.`, `tab_bar_style custom`).
   Session files: ~/.config/kitty/sessions/<name>.kitty-session.

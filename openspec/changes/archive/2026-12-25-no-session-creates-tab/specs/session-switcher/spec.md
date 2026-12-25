@@ -5,7 +5,7 @@
 ### Requirement: Return to session-less tabs
 Pressing Enter on `[No Session]` SHALL focus a tab that does not belong to any session and close the picker. If no such tab exists, the switcher SHALL first create one, a new tab running the default shell that belongs to no session and starts in the working directory of the tab the user is in, and focus it. It SHALL NOT create another one when a session-less tab already exists. If the tab cannot be created or focused, the switcher SHALL tell the user why and keep the picker open. `Ctrl-r` and `Ctrl-d` on `[No Session]` SHALL do nothing and the picker SHALL stay open.
 
-_Verification: creating a session-less tab from an overlay inside a session (`kitten @ launch --type=tab`) and focusing it with `focus-tab --match session:^$` were observed in a kitty 0.48.2 test instance on 2026-09-22, including when zero session-less tabs existed. The full behavior is verified when this change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Go back to the startup tab
 - **WHEN** the user started kitty without a session, switched to `docker`, and presses Enter on `[No Session]`

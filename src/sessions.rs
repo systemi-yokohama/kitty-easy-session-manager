@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -8,6 +9,8 @@ use crate::ui::{prompt, show_message};
 /// (e.g. the tabs kitty opens at startup, before anything is saved).
 pub const NO_SESSION: &str = "[No Session]";
 const SESSION_EXTENSION: &str = ".kitty-session";
+/// kitty drops these endings from a session's name, so a name cannot end with one.
+const RESERVED_ENDINGS: [&str; 3] = [".session", SESSION_EXTENSION, ".kitty_session"];
 
 fn command_path(command: &str, fallbacks: &[&str]) -> PathBuf {
     if let Some(path) = std::env::var_os("PATH") {
@@ -37,9 +40,10 @@ fn kitten_command() -> Command {
     ))
 }
 
-/// Quote an argument for `kitten @ action`, which re-splits its arguments shell-style.
+/// Quote an argument for `kitten @ action`, which re-splits its arguments shell-style and then
+/// expands `$VAR` even inside quotes (`$$` is a literal `$`).
 fn quote_action_arg(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', "'\\''"))
+    format!("'{}'", arg.replace('\'', "'\\''").replace('$', "$$"))
 }
 
 /// Check a typed session name and return it trimmed, or say why it is refused.
@@ -64,8 +68,8 @@ pub fn validate_session_name(input: &str) -> Result<String, String> {
         };
         return Err(format!("The name must not contain {}.", shown));
     }
-    if name.ends_with(SESSION_EXTENSION) {
-        return Err(format!("The name must not end with '{}'.", SESSION_EXTENSION));
+    if let Some(ending) = RESERVED_ENDINGS.iter().find(|e| name.ends_with(*e)) {
+        return Err(format!("The name must not end with '{}'.", ending));
     }
     if name == NO_SESSION {
         return Err(format!("'{}' is reserved.", name));
@@ -93,17 +97,32 @@ pub fn list_sessions(dir: &Path) -> Result<Vec<String>, String> {
     };
     let mut sessions: Vec<String> = entries
         .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_file())
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
             name.strip_suffix(SESSION_EXTENSION).map(str::to_string)
         })
+        .filter(|name| !name.is_empty())
         .collect();
-    sessions.sort();
+    sessions.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
     Ok(sessions)
 }
 
 pub fn session_filename(session: &str) -> String {
     format!("{}{}", session, SESSION_EXTENSION)
+}
+
+/// The session name of a file name. Strips the extension once, as a name may repeat it.
+fn session_name(filename: &str) -> &str {
+    filename.strip_suffix(SESSION_EXTENSION).unwrap_or(filename)
+}
+
+/// True if both paths are the same file, e.g. `a` and `A` on a file system that ignores case.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+        _ => false,
+    }
 }
 
 /// Poll until `condition` holds; kitty applies remote actions asynchronously.
@@ -120,7 +139,7 @@ fn wait_until(condition: impl Fn() -> bool) -> bool {
 /// Switch to a session. `kitten @ action goto_session` exits 0 even when it did nothing, so
 /// success is decided from kitty's state: the user must end up focused in that session.
 pub fn goto_session(dir: &Path, session: &str) -> Result<(), String> {
-    let name = session.trim_end_matches(SESSION_EXTENSION);
+    let name = session_name(session);
     let path = dir.join(session);
     let output = kitten_command()
         .args([
@@ -138,19 +157,27 @@ pub fn goto_session(dir: &Path, session: &str) -> Result<(), String> {
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    if wait_until(|| in_session(name)) {
+    if wait_until(|| in_session(name) == Ok(true)) {
         Ok(())
     } else {
         Err(format!("Could not open '{}': kitty did not switch to it.", name))
     }
 }
 
-/// Go to a tab that belongs to no session, creating one when none exists. `session:^$` matches
-/// tabs not created in a session; the active tab is always shown by `tab_bar_filter`.
+/// Go to a tab that belongs to no session, creating one when none exists.
 pub fn goto_no_session() -> Result<(), String> {
-    if !any_tab_matches("session:^$") {
+    if !any_tab_matches(SESSIONLESS_TAB)? {
+        // `overlay_parent` is the window below the picker, whose directory the new tab gets;
+        // `!` keeps the tab out of that window's session.
         let output = kitten_command()
-            .args(["@", "launch", "--type=tab", "--cwd=current"])
+            .args([
+                "@",
+                "launch",
+                "--type=tab",
+                "--cwd=current",
+                "--source-window=state:overlay_parent",
+                "--add-to-session=!",
+            ])
             .output()
             .map_err(|err| format!("Could not run kitten: {}.", err))?;
         if !output.status.success() {
@@ -160,16 +187,20 @@ pub fn goto_no_session() -> Result<(), String> {
             ));
         }
     }
-    let status = kitten_command()
-        .args(["@", "focus-tab", "--match", "session:^$"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|err| format!("Could not run kitten: {}.", err))?;
-    if status.success() {
+    if focus_tab(SESSIONLESS_TAB) {
         Ok(())
     } else {
         Err("Could not go to a tab outside the sessions.".to_string())
+    }
+}
+
+/// Why `name` cannot be used for a session file yet, if so. kitty tells sessions apart by name
+/// only, so a session that is open from elsewhere would be mixed up with the new one.
+fn name_conflict(name: &str) -> Option<String> {
+    match session_is_open(name) {
+        Ok(false) => None,
+        Ok(true) => Some(format!("A session named '{}' is already open.", name)),
+        Err(err) => Some(err),
     }
 }
 
@@ -190,6 +221,10 @@ pub fn create_session(dir: &Path) -> bool {
     let path = dir.join(&filename);
     if path.exists() {
         show_message(&format!("Session '{}' already exists.", name));
+        return false;
+    }
+    if let Some(reason) = name_conflict(&name) {
+        show_message(&reason);
         return false;
     }
     // Minimal session: one tab + launch (opens default shell).
@@ -223,12 +258,11 @@ fn save_snapshot(dir: &Path, name: &str, session: &str) -> bool {
             "@",
             "action",
             "save_as_session",
-            "--base-dir",
-            &quote_action_arg(&dir.to_string_lossy()),
             "--save-only",
             "--use-foreground-process",
             &quote_action_arg(&format!("--match={}", session_match(name))),
-            &quote_action_arg(session),
+            // Absolute, so that a name starting with '-' is not taken for an option.
+            &quote_action_arg(&path.to_string_lossy()),
         ])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -246,7 +280,7 @@ fn save_snapshot(dir: &Path, name: &str, session: &str) -> bool {
 /// Returns true when the picker must exit: renaming an open session switches to the renamed
 /// session, leaving the picker's overlay behind in a tab the user is no longer in.
 pub fn rename_session(dir: &Path, session: &str) -> bool {
-    let old = session.trim_end_matches(SESSION_EXTENSION);
+    let old = session_name(session);
     let input = prompt(&format!("Rename '{}' to: ", old));
     if input.trim().is_empty() {
         return false;
@@ -264,13 +298,24 @@ pub fn rename_session(dir: &Path, session: &str) -> bool {
     let new_filename = session_filename(&new);
     let new_path = dir.join(&new_filename);
     let old_path = dir.join(session);
-    if new_path.exists() {
+    if new_path.exists() && !same_file(&old_path, &new_path) {
         show_message(&format!("'{}' already exists.", new));
         return false;
     }
+    if let Some(reason) = name_conflict(&new) {
+        show_message(&reason);
+        return false;
+    }
+    let open = match session_is_open(old) {
+        Ok(open) => open,
+        Err(err) => {
+            show_message(&err);
+            return false;
+        }
+    };
 
     // Nothing is running in a session that is not open, so only the file changes.
-    if !session_is_open(old) {
+    if !open {
         if let Err(err) = fs::rename(&old_path, &new_path) {
             show_message(&format!("Failed to rename '{}': {}.", old, err));
         }
@@ -312,31 +357,83 @@ pub fn rename_session(dir: &Path, session: &str) -> bool {
         ));
         return false;
     }
-    close_session(old);
+    close_session(dir, old);
     true
 }
 
-/// Escape a session name so it can be used inside a kitty `session:` match expression.
+/// Escape a session name so it can be used inside a kitty `session:` match expression. Every
+/// special character is written as its code point: kitty splits expressions at spaces, quotes and
+/// parentheses, and `\s` would match any kind of space.
 fn regex_escape(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for c in name.chars() {
-        if c.is_whitespace() {
-            // A literal space would split the match expression into two tokens.
-            out.push_str("\\s");
-            continue;
+        match c as u32 {
+            _ if c.is_alphanumeric() || c == '_' => out.push(c),
+            code @ 0..=0xff => out.push_str(&format!("\\x{:02x}", code)),
+            code @ 0x100..=0xffff => out.push_str(&format!("\\u{:04x}", code)),
+            code => out.push_str(&format!("\\U{:08x}", code)),
         }
-        if "\\.+*?()|[]{}^$#".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
     }
     out
 }
 
-/// True if any tab matches `expr` (`kitten @ ls --match-tab` exits non-zero otherwise).
-fn any_tab_matches(expr: &str) -> bool {
+/// Tabs that belong to no session. When no tab matches, kitty matches windows instead, and the
+/// picker's own overlay belongs to no session. `window_id` is only known for tabs (and is never
+/// 0), so it changes nothing for tabs and makes the window search fail.
+const SESSIONLESS_TAB: &str = "session:^$ and not window_id:0";
+
+/// Whether `kitten @ ls` failed only because nothing matched.
+fn is_no_match(stderr: &str) -> bool {
+    stderr.contains("No matching") || stderr.contains("window_id is not a recognized location")
+}
+
+/// Ask kitty whether anything matches. An error is not a "no": treating an open session as
+/// closed would remove its file and leave its tabs behind.
+fn matches(option: &str, expr: &str) -> Result<bool, String> {
+    let output = kitten_command()
+        .args(["@", "ls", option, expr])
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| format!("Could not run kitten: {}.", err))?;
+    if output.status.success() {
+        return Ok(true);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if is_no_match(&stderr) {
+        Ok(false)
+    } else {
+        Err(format!("kitty did not answer: {}", stderr.trim()))
+    }
+}
+
+fn any_tab_matches(expr: &str) -> Result<bool, String> {
+    matches("--match-tab", expr)
+}
+
+fn session_match(name: &str) -> String {
+    format!("session:^{}$", regex_escape(name))
+}
+
+fn session_is_open(name: &str) -> Result<bool, String> {
+    any_tab_matches(&session_match(name))
+}
+
+fn in_session(name: &str) -> Result<bool, String> {
+    any_tab_matches(&format!("state:focused and {}", session_match(name)))
+}
+
+/// A tab outside the session that we can move to.
+fn elsewhere_match(name: &str) -> String {
+    format!(
+        "not state:focused and not {} and not window_id:0",
+        session_match(name)
+    )
+}
+
+fn focus_tab(expr: &str) -> bool {
     kitten_command()
-        .args(["@", "ls", "--match-tab", expr])
+        .args(["@", "focus-tab", "--match", expr])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
@@ -344,76 +441,77 @@ fn any_tab_matches(expr: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn session_match(name: &str) -> String {
-    format!("session:^{}$", regex_escape(name))
-}
-
-fn session_is_open(name: &str) -> bool {
-    any_tab_matches(&session_match(name))
-}
-
-fn in_session(name: &str) -> bool {
-    any_tab_matches(&format!("state:focused and {}", session_match(name)))
-}
-
-/// A tab outside the session that we can move to. The focused tab is excluded: it holds the
-/// picker's overlay, which belongs to no session and would otherwise always match.
-fn elsewhere_match(name: &str) -> String {
-    format!("not state:focused and not {}", session_match(name))
-}
-
-fn other_tabs_exist(name: &str) -> bool {
-    any_tab_matches(&elsewhere_match(name))
-}
-
-fn focus_tab(expr: &str) {
-    kitten_command()
-        .args(["@", "focus-tab", "--match", expr])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
-}
-
-/// Leave `name`: previous session first, then a session-less tab, then any other tab.
-/// `goto_session -1` silently does nothing when kitty has no session history.
+/// Leave `name`: most recent session that is still open, then a session-less tab, then any other
+/// tab. kitty keeps closed sessions in its history and `goto_session -N` silently does nothing
+/// for them (or without history), so keep going back for a few steps.
 fn move_away_from(name: &str) {
-    kitten_command()
-        .args(["@", "action", "goto_session", "-1"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
-    if !in_session(name) {
-        return;
+    let left = || in_session(name) == Ok(false);
+    for step in 1..=10 {
+        kitten_command()
+            .args(["@", "action", "goto_session", &format!("-{}", step)])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok();
+        if left() {
+            return;
+        }
     }
-    focus_tab("session:^$");
-    if !in_session(name) {
+    focus_tab(SESSIONLESS_TAB);
+    if left() {
         return;
     }
     focus_tab(&elsewhere_match(name));
 }
 
-/// Closes every window of the session. The picker's own overlay window belongs to no session,
-/// so it is not closed here.
-fn close_session(name: &str) {
-    kitten_command()
-        .args(["@", "action", "close_session", &quote_action_arg(name)])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .ok();
+/// Close everything that belongs to the session, whose file is already gone or renamed.
+/// The `close_session` action is not used because it asks again when a program is running.
+/// This may close the picker's own tab at the end, so nothing may follow it.
+fn close_session(dir: &Path, name: &str) {
+    let close = |what: &str| {
+        kitten_command()
+            .args(["@", what, "--ignore-no-match", "--match", &session_match(name)])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok();
+    };
+    close("close-window");
+    wait_until(|| matches("--match", &session_match(name)) == Ok(false));
+    // A save (cmd+s) while the session was still open wrote its file again. After changing only
+    // the case of a name, the old path is the renamed file and must stay.
+    if file_name_exists(dir, &session_filename(name)) {
+        fs::remove_file(dir.join(session_filename(name))).ok();
+    }
+    // Tabs that still hold a window outside any session.
+    close("close-tab");
+}
+
+/// Like `exists`, but exact also on a file system that ignores case.
+fn file_name_exists(dir: &Path, filename: &str) -> bool {
+    fs::read_dir(dir)
+        .map(|entries| entries.flatten().any(|e| e.file_name() == filename))
+        .unwrap_or(false)
 }
 
 /// Returns true when the picker must exit: the user was in the deleted session, so the picker's
 /// overlay sits in a tab that no longer belongs anywhere useful and closes with the process.
 pub fn delete_session(dir: &Path, session: &str) -> bool {
-    let name = session.trim_end_matches(SESSION_EXTENSION);
-    let open = session_is_open(name);
-    let current = open && in_session(name);
-
-    // Closing the last tabs would quit kitty, so refuse before touching anything.
-    if current && !other_tabs_exist(name) {
+    let name = session_name(session);
+    let state = session_is_open(name).and_then(|open| {
+        let current = open && in_session(name)?;
+        // Closing the last tabs would quit kitty, so refuse before touching anything.
+        let stuck = current && !any_tab_matches(&elsewhere_match(name))?;
+        Ok((open, current, stuck))
+    });
+    let (open, current, stuck) = match state {
+        Ok(state) => state,
+        Err(err) => {
+            show_message(&err);
+            return false;
+        }
+    };
+    if stuck {
         show_message(&format!(
             "Cannot delete '{}': you are in it and there is no other tab to move to.",
             name
@@ -444,7 +542,7 @@ pub fn delete_session(dir: &Path, session: &str) -> bool {
         move_away_from(name);
     }
     if open {
-        close_session(name);
+        close_session(dir, name);
     }
     current
 }
@@ -464,7 +562,7 @@ mod tests {
     fn refuses_unsafe_names() {
         for bad in [
             "", "   ", ".hidden", "..", "../evil", "a/b", "a\\b", "it's", "say \"hi\"",
-            "tab\there", "notes.kitty-session", NO_SESSION,
+            "tab\there", "notes.kitty-session", "notes.session", "notes.kitty_session", NO_SESSION,
         ] {
             assert!(validate_session_name(bad).is_err(), "{:?} should be refused", bad);
         }
@@ -472,9 +570,12 @@ mod tests {
 
     #[test]
     fn regex_escape_keeps_names_one_token() {
-        assert_eq!(regex_escape("my proj"), "my\\sproj");
-        assert_eq!(regex_escape("a.b+c"), "a\\.b\\+c");
-        assert_eq!(regex_escape("x[1](2)"), "x\\[1\\]\\(2\\)");
+        assert_eq!(regex_escape("my proj"), "my\\x20proj");
+        assert_eq!(regex_escape("my\u{3000}proj"), "my\\u3000proj");
+        assert_eq!(regex_escape("a.b\"c"), "a\\x2eb\\x22c");
+        assert_eq!(regex_escape("x(2)"), "x\\x282\\x29");
+        assert_eq!(regex_escape("日本_1"), "日本_1");
+        assert_eq!(regex_escape("😀"), "\\U0001f600");
         assert_eq!(session_match("test"), "session:^test$");
         assert!(!session_match("my proj").contains(' '));
     }
@@ -491,10 +592,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("esm-test-list-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        for f in ["b.kitty-session", "a b.kitty-session", "notes.txt"] {
+        for f in ["b.kitty-session", "a b.kitty-session", "Ab.kitty-session", "notes.txt", ".kitty-session"] {
             fs::write(dir.join(f), "").unwrap();
         }
-        assert_eq!(list_sessions(&dir).unwrap(), vec!["a b", "b"]);
+        fs::create_dir(dir.join("dir.kitty-session")).unwrap();
+        assert_eq!(list_sessions(&dir).unwrap(), vec!["a b", "Ab", "b"]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -502,5 +604,20 @@ mod tests {
     fn action_args_are_single_quoted() {
         assert_eq!(quote_action_arg("/a b/c.kitty-session"), "'/a b/c.kitty-session'");
         assert_eq!(quote_action_arg("it's"), "'it'\\''s'");
+        assert_eq!(quote_action_arg("a$HOME"), "'a$$HOME'");
+    }
+
+    #[test]
+    fn strips_the_extension_once() {
+        assert_eq!(session_name("a.kitty-session"), "a");
+        assert_eq!(session_name("a.kitty-session.kitty-session"), "a.kitty-session");
+    }
+
+    #[test]
+    fn only_a_missing_match_means_no() {
+        assert!(is_no_match("Error: No matching tabs for expression: session:^a$"));
+        assert!(is_no_match("Error: window_id is not a recognized location in window_id:0"));
+        assert!(!is_no_match("Error: Remote control is disabled"));
+        assert!(!is_no_match(""));
     }
 }
