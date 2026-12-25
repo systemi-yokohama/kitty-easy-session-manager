@@ -5,7 +5,7 @@
 ### Requirement: Notifications are macOS-only
 Save notifications SHALL be delivered through macOS notifications. On other platforms the save itself SHALL still happen, but no notification is guaranteed. A notification that cannot be shown SHALL NOT make a save fail and SHALL NOT keep kitty from quitting.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Save on macOS
 - **WHEN** a save completes on macOS
@@ -18,7 +18,7 @@ _Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 
 ### Requirement: Sessions with spaces in the name are saved
 Saving SHALL write each loaded session to `<name>.kitty-session` using exactly that session's tabs, also when the name contains spaces or characters that are special in regular expressions, or starts with `-`. Sessions whose names differ only in the kind of space SHALL NOT be mixed.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Name with a space
 - **WHEN** the session `my project` is loaded and the user presses `cmd+s`

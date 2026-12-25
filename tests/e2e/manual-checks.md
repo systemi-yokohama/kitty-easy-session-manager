@@ -1,0 +1,9 @@
+# Checks to do by hand
+
+`run.py` works in a hidden kitty and cannot press macOS shortcuts or look at colors. After installing a new version and restarting kitty, check:
+
+1. Press `cmd+shift+s`. The picker opens over the current window. Press `Esc`; it closes.
+2. Create a session named `check` with `Ctrl-n`. The tab bar shows only `check` and `new tab`, in the usual colors and shape.
+3. Press `cmd+s`. A macOS notification from `Kitty` reads `Saved N kitty sessions`, where N is the number of open sessions.
+4. Run `sleep 100` in `check`, open the picker and delete `check` with `Ctrl-d` and `y`. No second question appears, and you are back in the previous session.
+5. With two OS windows open, each showing a different session, delete the session you are in. You land in the other session, and its OS window comes to the front.

@@ -5,7 +5,7 @@
 ### Requirement: Session block
 The first item of the tab bar SHALL be a block with a session icon and a session name. The name SHALL be the active session name, or else the session of the first tab, or else `no session`. The block SHALL NOT take more than half of the tab bar's width; a longer name SHALL be cut and end with `…`.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Inside a session
 - **WHEN** the active session is `config`

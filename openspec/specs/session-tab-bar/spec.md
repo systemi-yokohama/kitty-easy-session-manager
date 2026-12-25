@@ -23,7 +23,9 @@ _Verification: verified by screenshot in a kitty 0.48.2 test instance (2026-09-2
 - **THEN** the tab bar shows only the session-less tabs and no tab of `docker`
 
 ### Requirement: Session block
-The first item of the tab bar SHALL be a block with a session icon and a session name. The name SHALL be the active session name, or else the session of the first tab, or else `no session`.
+The first item of the tab bar SHALL be a block with a session icon and a session name. The name SHALL be the active session name, or else the session of the first tab, or else `no session`. The block SHALL NOT take more than half of the tab bar's width; a longer name SHALL be cut and end with `…`.
+
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Inside a session
 - **WHEN** the active session is `config`
@@ -32,6 +34,10 @@ The first item of the tab bar SHALL be a block with a session icon and a session
 #### Scenario: Session-less tab
 - **WHEN** the active tab belongs to no session, including right after picking `[No Session]` from a session
 - **THEN** the block reads `no session`
+
+#### Scenario: Long session name
+- **WHEN** the active session's name is wider than the tab bar
+- **THEN** the name is cut with `…` and the session's tabs are still shown after the block
 
 ### Requirement: Tab titles
 Each tab title SHALL be, in order of preference: the title set explicitly for the tab; the name of the program running in the foreground of the tab's active window; `new tab` when only the shell is running. Titles wider than 20 cells SHALL be truncated with a trailing `…`.

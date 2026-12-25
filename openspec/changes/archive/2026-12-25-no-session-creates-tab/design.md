@@ -43,3 +43,7 @@ None. Rollback is reverting the commit.
 ## Open Questions
 
 - Should the new tab start in the home directory instead? A cosmetic default; can change without touching the specs' behavior contract.
+
+## Correction after the live check (2026-12-25)
+
+The check with `session:^$` alone never created a tab when run from the picker: when no tab matches, kitty matches windows instead, and the picker's overlay belongs to no session. The expression is now `session:^$ and not window_id:0`. The tab is created with `--source-window=state:overlay_parent --add-to-session=!`, because the overlay does not have the directory of the tab below it.

@@ -1,5 +1,5 @@
-import re
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -10,16 +10,18 @@ from kitty.window import Window
 sessions_dir = Path.home() / ".config" / "kitty" / "sessions"
 
 
-def session_file_name(session_name: str) -> str:
-    path = Path(session_name)
-    if path.suffix == ".kitty-session":
-        return session_name
-    return f"{session_name}.kitty-session"
-
-
 def session_match(session_name: str) -> str:
-    # A literal space would split kitty's match expression into two tokens, so spell it \s.
-    return f"session:^{re.escape(session_name).replace(chr(92) + ' ', chr(92) + 's')}$"
+    # Write special characters as code points: kitty splits match expressions at spaces, quotes
+    # and parentheses, and \s would match any kind of space.
+    def escape(char: str) -> str:
+        if char.isalnum() or char == "_":
+            return char
+        code = ord(char)
+        if code <= 0xFF:
+            return f"\\x{code:02x}"
+        return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+    return f"session:^{''.join(map(escape, session_name))}$"
 
 
 def applescript_string(value: str) -> str:
@@ -31,7 +33,11 @@ def notify(message: str) -> None:
         f"display notification {applescript_string(message)} "
         f"with title {applescript_string('Kitty')}"
     )
-    subprocess.Popen(["osascript", "-e", script])
+    try:
+        subprocess.Popen(["osascript", "-e", script])
+    except OSError as err:
+        # Not being able to notify must neither fail a save nor keep kitty from quitting.
+        print(f"Could not show a notification: {err}", file=sys.stderr)
 
 
 def save_all_sessions(boss: Boss) -> int:
@@ -42,12 +48,11 @@ def save_all_sessions(boss: Boss) -> int:
             continue
 
         boss.save_as_session(
-            "--base-dir",
-            str(sessions_dir),
             f"--match={session_match(session_name)}",
             "--save-only",
             "--use-foreground-process",
-            session_file_name(session_name),
+            # Absolute, so that a name starting with "-" is not taken for an option.
+            str(sessions_dir / f"{session_name}.kitty-session"),
         )
         saved += 1
 

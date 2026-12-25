@@ -78,7 +78,10 @@ def draw_tab(
 
     if index == 1:
         session_name = tab.active_session_name or tab.session_name or "no session"
-        session_title = f"{SESSION_ICON} {session_name}"
+        # Keep at least half of the bar for the tabs. The block adds 4 cells to its title.
+        session_title = _truncate(
+            f"{SESSION_ICON} {session_name}", max(1, screen.columns // 2 - 4)
+        )
 
         session_tab = tab._replace(
             title=session_title,

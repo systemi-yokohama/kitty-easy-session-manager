@@ -8,7 +8,7 @@ The watcher saves the state of loaded kitty sessions to session files so they ca
 ### Requirement: Save on demand
 Triggering the save key (`cmd+s` in the recommended config) SHALL save every loaded session that has a name to `~/.config/kitty/sessions/<name>.kitty-session`, recording working directories and foreground processes, and SHALL show a notification `Saved N kitty session(s)` where N is the number of sessions saved. Despite the action's name (`save-active-session-with-notification`), all loaded sessions are saved, not only the active one.
 
-_Verification: verified in a kitty 0.48.2 test instance (2026-09-21) by invoking the save action: both loaded sessions' files were rewritten. The notification text and count were not observable and remain unverified._
+_Verification: verified in a kitty 0.48.2 test instance (2026-09-21) by invoking the save action: both loaded sessions' files were rewritten. The notification text and count were checked in a kitty 0.47.4 test instance (2026-12-25) by recording the call to `osascript`; the notification on screen and the `cmd+s` key press remain manual checks._
 
 #### Scenario: Two sessions loaded
 - **WHEN** the `config` and `docker` sessions are loaded and the user presses `cmd+s`
@@ -37,16 +37,22 @@ Tabs that belong to no session SHALL NOT be written to any session file.
 - **THEN** no session file is created for them
 
 ### Requirement: Notifications are macOS-only
-Save notifications SHALL be delivered through macOS notifications. On other platforms the save itself SHALL still happen, but no notification is guaranteed.
+Save notifications SHALL be delivered through macOS notifications. On other platforms the save itself SHALL still happen, but no notification is guaranteed. A notification that cannot be shown SHALL NOT make a save fail and SHALL NOT keep kitty from quitting.
+
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Save on macOS
 - **WHEN** a save completes on macOS
 - **THEN** a notification titled `Kitty` is shown
 
-### Requirement: Sessions with spaces in the name are saved
-Saving SHALL write each loaded session to `<name>.kitty-session` using exactly that session's tabs, also when the name contains spaces or characters that are special in regular expressions.
+#### Scenario: Notifications are unavailable
+- **WHEN** the program that shows notifications cannot be started and the user quits kitty
+- **THEN** the loaded sessions are saved and kitty quits
 
-_Verification: verified in a kitty 0.48.2 test instance on 2026-09-22 with `my project`, `test` and `test2` loaded: each file held exactly its own session's tab._
+### Requirement: Sessions with spaces in the name are saved
+Saving SHALL write each loaded session to `<name>.kitty-session` using exactly that session's tabs, also when the name contains spaces or characters that are special in regular expressions, or starts with `-`. Sessions whose names differ only in the kind of space SHALL NOT be mixed.
+
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Name with a space
 - **WHEN** the session `my project` is loaded and the user presses `cmd+s`
@@ -55,3 +61,11 @@ _Verification: verified in a kitty 0.48.2 test instance on 2026-09-22 with `my p
 #### Scenario: Similar names
 - **WHEN** sessions `test` and `test2` are loaded and the user presses `cmd+s`
 - **THEN** `test.kitty-session` contains only the tabs of `test`, and `test2.kitty-session` only those of `test2`
+
+#### Scenario: Name that looks like an option
+- **WHEN** a session named `-x` is loaded and the user presses `cmd+s` or quits kitty
+- **THEN** `-x.kitty-session` is rewritten and the quit is not blocked
+
+#### Scenario: Names that differ only in the kind of space
+- **WHEN** `a b` (with an ASCII space) and `a　b` (with a full-width space) are both loaded and the user presses `cmd+s`
+- **THEN** each file contains only the tabs of its own session

@@ -56,11 +56,7 @@ Build the switcher binary from the cloned repository:
 cargo build --release
 ```
 
-Create the sessions directory:
-
-```sh
-mkdir -p ~/.config/kitty/sessions
-```
+The sessions directory `~/.config/kitty/sessions` is created when you create your first session.
 
 Add the ESM watcher, tab bar, tab filtering, and key mappings to `~/.config/kitty/kitty.conf`:
 
@@ -128,25 +124,27 @@ Run the switcher from a kitty window:
 target/release/kitty-esm-switcher
 ```
 
-The picker supports:
+The picker lists `[No Session]` first and then the saved sessions, sorted without regard to upper and lower case. It supports:
 
-- `Enter`: open the selected session. Selecting `[No Session]` (always the first entry) focuses a tab that does not belong to any session, such as the tabs kitty opened at startup.
-- `Ctrl-n`: create a new session (prompts for a name)
-- `Ctrl-r`: rename the selected session. A session that is not open only has its file renamed. For an open session you are warned first: its tabs are closed and re-opened from a saved snapshot under the new name (running programs are started again, scrollback is lost). If re-opening fails, the rename is undone.
-- `Ctrl-d`: delete the selected session (asks for confirmation). Its file is removed and its open tabs are closed. If you are in that session, you are first moved to the previous session, or to `[No Session]` if there is none. It is refused when there is no other tab to move to.
+- `Enter`: open the selected session. Selecting `[No Session]` focuses a tab that does not belong to any session, such as the tabs kitty opened at startup. If there is none, it opens one in the current directory.
+- `Ctrl-n`: create a new session (prompts for a name) and switch to it
+- `Ctrl-r`: rename the selected session. A session that is not open only has its file renamed. For an open session you are warned first: its tabs are closed and re-opened from a saved snapshot under the new name (running programs are started again, scrollback is lost). If re-opening fails, the rename is undone. Changing only upper and lower case works too.
+- `Ctrl-d`: delete the selected session (asks for confirmation). Its file is removed and its open tabs are closed, together with the programs running in them. If you are in that session, you are first moved to the most recent session that is still open, or to `[No Session]` if there is none. It is refused when there is no other tab to move to.
 - `Esc`: close the picker
+
+When something fails, the picker shows the reason and waits for `Enter`.
 
 `Ctrl-r` and `Ctrl-d` do nothing on `[No Session]`.
 
 New sessions are written as minimal kitty session files containing one tab and one launched shell.
 
-Session names may contain spaces. A name is refused (with the reason shown) if it is empty, starts with `.`, contains `/`, `\`, a quote or a control character, ends with `.kitty-session`, or is `[No Session]`.
+Session names may contain spaces. A name is refused (with the reason shown) if it is empty, starts with `.`, contains `/`, `\`, a quote or a control character, ends with `.session`, `.kitty-session` or `.kitty_session`, or is `[No Session]`. A name is also refused while another session with that name is open.
 
 ## Kitty Files
 
 ### Tab Bar
 
-`tab_bar.py` is intended to be used as kitty's custom tab bar file. It draws a session block before the regular tabs.
+`tab_bar.py` is intended to be used as kitty's custom tab bar file. It draws a session block before the regular tabs. The block takes at most half of the tab bar; a longer session name is cut with `…`.
 
 Relevant kitty config:
 
@@ -162,7 +160,17 @@ tab_bar_min_tabs 1
 
 The watcher saves each loaded session with a `.kitty-session` filename and uses kitty's `save_as_session` behavior with foreground process tracking enabled.
 
-Both the save key (`cmd+s`) and quitting kitty save **all** loaded named sessions, not only the active one. Tabs that belong to no session are not saved.
+Both the save key (`cmd+s`) and quitting kitty save **all** loaded named sessions, not only the active one. Tabs that belong to no session are not saved. If saving fails, quitting is stopped and a notification shows the reason. A notification that cannot be shown stops nothing.
+
+## Tests
+
+```sh
+cargo test
+python3 -m unittest discover tests
+cargo build --release && python3 tests/e2e/run.py
+```
+
+`tests/e2e/run.py` runs every scenario in `openspec/specs` in hidden, throwaway kitty instances with their own home directory and remote-control socket, so it does not touch your kitty or your sessions. It needs kitty in `/Applications` (or `KITTY_BIN_DIR`) and `fzf`. It cannot press the `cmd+s` and `cmd+shift+s` keys; it runs the actions they are mapped to.
 
 ## Repository Layout
 
@@ -173,11 +181,12 @@ Both the save key (`cmd+s`) and quitting kitty save **all** loaded named session
 ├── LICENSE
 ├── README.md
 ├── assets/
-│   └── icon.svg
+├── openspec/
 ├── src/
 │   ├── main.rs
 │   ├── sessions.rs
 │   └── ui.rs
+├── tests/
 ├── tab_bar.py
 └── watcher.py
 ```

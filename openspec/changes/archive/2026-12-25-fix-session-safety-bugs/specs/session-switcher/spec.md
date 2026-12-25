@@ -5,7 +5,7 @@
 ### Requirement: Session listing
 The picker SHALL list `[No Session]` first, followed by every `<name>.kitty-session` file in `~/.config/kitty/sessions`, shown as `<name>` without the extension and sorted alphabetically without regard to upper and lower case. Files with any other extension, directories, and a file with nothing before the extension SHALL NOT be listed.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Saved sessions are listed
 - **WHEN** the sessions directory contains `docker.kitty-session`, `config.kitty-session` and `notes.txt`
@@ -22,7 +22,7 @@ _Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 
 ### Requirement: Create a session
 `Ctrl-n` SHALL prompt for a session name and, if the name is valid, non-empty and no session file with that name exists, create `<name>.kitty-session` containing one tab with one shell and switch kitty to it. After a successful switch the picker SHALL exit. An empty name SHALL create nothing silently; an invalid name, an existing name, or the name of a session that is open without a file in the sessions directory SHALL create nothing and overwrite nothing and SHALL say why. In all those cases the picker SHALL be shown again. If the session file is created but the switch does not happen, the switcher SHALL say so and keep the picker open.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Create a new session
 - **WHEN** the user presses `Ctrl-n` and enters `blog`
@@ -51,7 +51,7 @@ If the session has no open tabs, only its file SHALL be renamed to `<new>.kitty-
 
 If the session has open tabs, the switcher SHALL first warn that its tabs will be closed and re-opened from a saved snapshot, that running programs are started again and scrollback is lost, and ask for confirmation with a `[y/N]` prompt. On `y` or `Y` it SHALL: save a snapshot of that session to its file; rename the file; open the session under the new name and switch to it; and only when the renamed session is open, close the tabs of the old session, without a further confirmation even when programs are running in them. The old session's file SHALL NOT reappear, also when sessions are saved while the rename is in progress. Afterwards the picker SHALL exit. If saving the snapshot, renaming the file or opening the renamed session fails, the switcher SHALL keep the old session and its file, undo any file rename, and tell the user. If kitty cannot be asked whether the session is open, nothing SHALL be changed and the user SHALL be told why. Any other answer SHALL change nothing.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Rename to a free name
 - **WHEN** the user presses `Ctrl-r` on `test`, which has no open tabs, and enters `scratch`
@@ -104,7 +104,7 @@ Answering `y` or `Y` SHALL delete the session: remove its file and close all of 
 
 Any other answer SHALL keep the session unchanged. The picker SHALL be shown again afterwards unless the user was in the deleted session, in which case the picker SHALL exit. A deleted session's file SHALL NOT reappear when sessions are saved later or while the delete is in progress. If kitty cannot be asked whether the session is open, nothing SHALL be changed and the user SHALL be told why.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Confirm deletion
 - **WHEN** the user presses `Ctrl-d` on `test`, which has no open tabs, and answers `y`
@@ -149,7 +149,7 @@ _Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 
 ### Requirement: Session names
 A session name SHALL be accepted when, after trimming surrounding whitespace, it is not empty, does not start with `.`, does not contain `/`, `\`, `'`, `"` or control characters, does not end with `.session`, `.kitty-session` or `.kitty_session` (kitty drops these endings from a session's name), and is not `[No Session]`. Spaces inside a name SHALL be allowed. When a name is refused, the switcher SHALL say why and create nothing. Every operation of the switcher (open, create, rename, delete) SHALL work for any accepted name, including names with spaces, names that start with `-` and names that contain `$`. Names that differ only in the kind of space SHALL be treated as different sessions.
 
-_Verification: the previous behavior was audited in an isolated kitty 0.47.4 on 2026-12-25 (see the proposal of `fix-session-safety-bugs`); the behavior described here is verified when that change is applied._
+_Verification: every scenario is run by `tests/e2e/run.py`; all passed in a hidden, isolated kitty 0.47.4 on 2026-12-25._
 
 #### Scenario: Name with spaces
 - **WHEN** the user creates a session named `my project`, opens it later from the picker, and deletes it
