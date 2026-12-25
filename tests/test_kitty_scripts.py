@@ -10,6 +10,7 @@ import types
 import unicodedata
 import unittest
 from pathlib import Path
+from typing import NamedTuple
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
@@ -37,15 +38,24 @@ def load(name: str) -> dict:
         "kitty.fast_data_types": module(
             "kitty.fast_data_types",
             Screen=object, get_boss=None, get_options=None, wcswidth=wcswidth,
+            GLFW_MOUSE_BUTTON_LEFT=0, GLFW_PRESS=1, GLFW_RELEASE=0,
+            GLFW_MOD_SHIFT=1, GLFW_MOD_ALT=2, GLFW_MOD_CONTROL=4, GLFW_MOD_SUPER=8,
+            add_timer=mock.Mock(return_value=1),
         ),
         "kitty.tab_bar": module(
             "kitty.tab_bar",
             DrawData=object, ExtraData=object, TabBarData=object,
             as_rgb=None, draw_tab_with_powerline=None,
         ),
+        "kitty.tabs": module("kitty.tabs", TabManager=mock.Mock()),
     }
     with mock.patch.dict(sys.modules, stubs):
         return runpy.run_path(str(REPO / name))
+
+
+class Trigger(NamedTuple):
+    mods: int
+    key: int
 
 
 class Watcher(unittest.TestCase):
@@ -83,6 +93,54 @@ class Watcher(unittest.TestCase):
         boss = mock.Mock(all_loaded_session_names=["a"])
         self.watcher["on_quit"](boss, None, {"confirmed": False})
         boss.save_as_session.assert_not_called()
+
+
+    def test_a_message_that_cannot_be_shown_does_not_fail_the_save(self) -> None:
+        boss = mock.Mock(all_loaded_session_names=["a"], all_tab_managers=None)
+        with mock.patch("subprocess.Popen") as notification:
+            data = {"confirmed": True}
+            self.watcher["on_quit"](boss, None, data)
+        self.assertNotIn("aborted", data)
+        notification.assert_called_once()
+
+
+class Shortcuts(unittest.TestCase):
+    def find(
+        self, mappings: list[tuple[int, str, str]], *actions: str, in_menus: dict | None = None
+    ) -> object:
+        keymap: dict = {}
+        for mods, key, action in mappings:
+            keymap.setdefault(Trigger(mods, ord(key)), []).append(
+                types.SimpleNamespace(definition=action, is_suitable_for_global_shortcut=True)
+            )
+        options = types.SimpleNamespace(keyboard_modes={"": types.SimpleNamespace(keymap=keymap)})
+        boss = types.SimpleNamespace(mappings=types.SimpleNamespace(global_shortcuts=in_menus or {}))
+        shortcut = load("shortcuts.py")["shortcut"]
+        shortcut.__globals__.update(get_boss=lambda: boss, get_options=lambda: options)
+        return shortcut(*actions)
+
+    def test_symbols_and_preference_for_cmd(self) -> None:
+        mappings = [(9, "i", "set_tab_title"), (5, "t", "set_tab_title"), (15, "x", "quit")]
+        self.assertEqual(self.find(mappings, "set_tab_title"), ("⌘⇧", "I"))
+        self.assertEqual(self.find(mappings, "quit"), ("⌃⌥⌘⇧", "X"))
+        self.assertIsNone(self.find(mappings, "new_tab"))
+
+    def test_the_last_definition_of_a_key_counts(self) -> None:
+        mappings = [(8, "t", "new_tab"), (5, "t", "new_tab"), (8, "t", "new_tab_with_cwd")]
+        self.assertEqual(self.find(mappings, "new_tab"), ("⌃⇧", "T"))
+        self.assertEqual(self.find(mappings, "new_tab", "new_tab_with_cwd"), ("⌘", "T"))
+
+    def test_shortcuts_in_the_macos_menus_are_found(self) -> None:
+        in_menus = {"new_tab": Trigger(8, ord("t"))}
+        found = self.find([(5, "t", "new_tab")], "new_tab", in_menus=in_menus)
+        self.assertEqual(found, ("⌘", "T"))
+
+    def test_scripts_are_found_by_file_name(self) -> None:
+        mappings = [(9, "s", "launch --type=overlay /x/kitty-esm-switcher")]
+        self.assertEqual(self.find(mappings, "kitty-esm-switcher"), ("⌘⇧", "S"))
+
+    def test_keys_without_a_character_are_skipped(self) -> None:
+        self.assertIsNone(self.find([(4, "\ue002", "next_tab")], "next_tab"))
 
 
 class TabBar(unittest.TestCase):

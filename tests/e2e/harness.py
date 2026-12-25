@@ -19,7 +19,7 @@ from typing import Any, Callable
 
 KITTY_DIR = Path(os.environ.get("KITTY_BIN_DIR", "/Applications/kitty.app/Contents/MacOS"))
 
-# Same settings as the README; key maps are left out because the tests cannot press them.
+# Same settings as the README. The tests cannot press the keys, but the tab bar names them.
 CONFIG = """
 allow_remote_control yes
 watcher {repo}/watcher.py
@@ -30,6 +30,16 @@ tab_bar_min_tabs 1
 update_check_interval 0
 macos_hide_from_tasks yes
 shell /bin/zsh
+map cmd+s kitten {repo}/watcher.py save-active-session-with-notification
+map cmd+shift+s launch --type=overlay --allow-remote-control {repo}/target/release/kitty-esm-switcher
+"""
+
+# The optional shortcut line, as in the README.
+HINTS_CONFIG = """
+window_title_bar bottom
+window_title_bar_min_windows 1
+window_title_bar_align left
+window_title_template "{custom}"
 """
 
 # A hidden window is never rendered, so draw the tab bar on demand with kitty's own code (which
@@ -44,6 +54,37 @@ def handle_result(args, answer, target_window_id, boss):
     tm.tab_bar.update(tm.tab_bar_data)
     with open(args[1], "w") as f:
         f.write(str(tm.tab_bar.screen.line(0)))
+"""
+
+# Pass a click in the given cell of the tab bar to the function kitty calls for mouse events.
+CLICK_KITTEN = """
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, target_window_id, boss):
+    tm = boss.active_tab_manager
+    x = tm.tab_bar.window_geometry.left + (int(args[1]) + 0.5) * tm.tab_bar.cell_width
+    for action in (1, 0):  # press, release
+        boss.handle_tab_bar_mouse(tm.os_window_id, x, 5, 0, 0, action)
+"""
+
+# Render the title bar of every window in the active tab with kitty's own code.
+TITLE_BAR_KITTEN = """
+from kittens.tui.handler import result_handler
+def main(args): return ""
+@result_handler(no_ui=True)
+def handle_result(args, answer, target_window_id, boss):
+    from kitty.fast_data_types import cell_size_for_window
+    from kitty.window_title_bar import WindowTitleBarScreen, WindowTitleData
+    tab, lines = boss.active_tab, []
+    for w in tab:
+        cw, ch = cell_size_for_window(w.os_window_id)
+        bar = WindowTitleBarScreen(w.os_window_id, cw, ch)
+        bar.layout(w.geometry)
+        bar.render(WindowTitleData("title " + str(w.id), w is tab.active_window, w.id, tab.id), "")
+        lines.append(str(bar.screen.line(0)))
+    with open(args[1], "w") as f:
+        f.write("\\n".join(lines))
 """
 
 
@@ -64,6 +105,7 @@ class Kitty:
         config: str = "",
         startup: str | None = None,
         columns: int = 120,
+        hints: bool = False,
         path: str = "/usr/bin:/bin:/usr/sbin:/sbin",
     ) -> None:
         self.repo = repo
@@ -90,7 +132,15 @@ class Kitty:
         (self.conf / "tab_bar.py").symlink_to(repo / "tab_bar.py")
         self.tab_bar_kitten = self.home / "dump_tab_bar.py"
         self.tab_bar_kitten.write_text(TAB_BAR_KITTEN)
-        text = CONFIG.format(repo=repo) + config
+        self.click_kitten = self.home / "click.py"
+        self.click_kitten.write_text(CLICK_KITTEN)
+        self.title_bar_kitten = self.home / "dump_title_bars.py"
+        self.title_bar_kitten.write_text(TITLE_BAR_KITTEN)
+        text = CONFIG.format(repo=repo) + (HINTS_CONFIG if hints else "") + config
+        if hints:
+            (self.conf / "window_title_bar.py").symlink_to(
+                repo / "extras/shortcut-hints/window_title_bar.py"
+            )
         if startup is not None:
             startup_file = self.conf / "startup.kitty-session"
             startup_file.write_text(startup)
@@ -155,7 +205,12 @@ class Kitty:
         self.log.close()
         if self.sessions.exists():
             self.sessions.chmod(0o755)
-        shutil.rmtree(self.home, ignore_errors=True)
+        # A shell may still write its history while it exits.
+        for _ in range(20):
+            shutil.rmtree(self.home, ignore_errors=True)
+            if not self.home.exists():
+                break
+            time.sleep(0.1)
 
     def script(self, name: str, body: str) -> None:
         path = self.bin / name
@@ -233,6 +288,16 @@ class Kitty:
         self.action("kitten", str(self.tab_bar_kitten), str(self.tab_bar_log))
         assert wait(self.tab_bar_log.exists), "the tab bar was not drawn"
         return self.tab_bar_log.read_text().rstrip()
+
+    def click(self, column: int) -> None:
+        self.action("kitten", str(self.click_kitten), str(column))
+
+    def title_bars(self) -> list[str]:
+        log = self.home / "title_bars.log"
+        log.unlink(missing_ok=True)
+        self.action("kitten", str(self.title_bar_kitten), str(log))
+        assert wait(lambda: log.exists() and log.read_text()), "the title bars were not drawn"
+        return [line.strip() for line in log.read_text().splitlines()]
 
     def notified(self) -> list[str]:
         if not self.notifications.exists():

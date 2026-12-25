@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.dont_write_bytecode = True
-from harness import Kitty, Picker, wait  # noqa: E402
+from harness import Kitty, Picker, is_picker, wait  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 ONE_TAB = "new_tab\nlaunch\n"
@@ -100,6 +100,7 @@ def gone(k: Kitty, name: str) -> None:
 SW = "session-switcher"
 PE = "session-persistence"
 TB = "session-tab-bar"
+SH = "shortcut-hints"
 
 # ── session-switcher ──────────────────────────────────────────────────────────
 
@@ -908,7 +909,17 @@ def _() -> str:
 
 def tab_bar(k: Kitty) -> list[str]:
     """The items of the tab bar: the session block, then the tab titles."""
-    return [part.strip() for part in re.split("[\ue0b4\ue0b5]", k.tab_bar()) if part.strip()]
+    bar = k.tab_bar().partition("\ue0b6")[0]
+    return [part.strip() for part in re.split("[\ue0b4\ue0b5]", bar) if part.strip()]
+
+
+def right_end(k: Kitty) -> str:
+    """The session button or message at the right end of the tab bar."""
+    return k.tab_bar().partition("\ue0b6")[2].strip()
+
+
+def pickers(k: Kitty) -> int:
+    return sum(is_picker(w) for w in k.windows())
 
 
 @test(TB, "Switching sessions", "Session-less tabs are hidden inside a session", "Inside a session")
@@ -969,6 +980,133 @@ def _() -> str:
         bar = tab_bar(k)
         eq(bar[1:], ["sleep", "logs", "x" * 19 + "…", "new tab"])
         return " | ".join(bar)
+
+
+BUTTON = "Sessions ⌘⇧S"
+
+
+@test(TB, "The button names the shortcut", "Clicking the button", "Clicking a tab")
+def _() -> str:
+    with kitty("a") as k:
+        k.goto("a")
+        first = k.active_tab()["id"]
+        k.action("new_tab_with_cwd")
+        assert wait(lambda: k.active_tab()["id"] != first)
+        idle(k)
+        bar = k.tab_bar()
+        assert bar.endswith(BUTTON), bar
+        k.click(bar.index("new tab"))
+        assert wait(lambda: k.active_tab()["id"] == first), "the tab was not selected"
+        eq(pickers(k), 0)
+        k.tab_bar()
+        k.click(bar.index("Sessions"))
+        assert wait(lambda: pickers(k) == 1), "the picker did not open"
+        eq((k.active_tab()["id"], len(k.tabs())), (first, 3))
+        return bar
+
+
+@test(TB, "No shortcut is mapped")
+def _() -> str:
+    with kitty(config="map cmd+shift+s\n") as k:
+        eq(right_end(k), "Sessions")
+        return right_end(k)
+
+
+@test(TB, "No room for the button")
+def _() -> str:
+    with kitty(columns=50) as k:
+        for _i in range(3):
+            k.action("new_tab_with_cwd")
+        assert wait(lambda: len(k.tabs()) == 4)
+        idle(k)
+        bar = k.tab_bar()
+        assert "Sessions" not in bar, bar
+        k.click(48)
+        time.sleep(1)
+        eq((pickers(k), len(k.tabs())), (0, 4))
+        return bar
+
+
+@test(PE, "Result of a save")
+def _() -> str:
+    with kitty("a", "b") as k:
+        k.goto("a")
+        k.goto("b")
+        k.save()
+        eq(right_end(k), "✓ Saved 2 sessions")
+        time.sleep(1.5)
+        k.save()
+        time.sleep(2)  # the first message's timer has fired; the second message must still be there
+        eq(right_end(k), "✓ Saved 2 sessions")
+        assert wait(lambda: right_end(k) == BUTTON, 5), k.tab_bar()
+        return f"✓ Saved 2 sessions, then {BUTTON}"
+
+
+@test(PE, "Nothing to save")
+def _() -> str:
+    with kitty() as k:
+        k.save()
+        eq(right_end(k), "No sessions to save")
+        return right_end(k)
+
+
+@test(PE, "The save fails")
+def _() -> str:
+    with kitty("a") as k:
+        k.goto("a")
+        k.sessions.chmod(0o555)
+        k.save()
+        shown = right_end(k)
+        assert shown.startswith("✗ Save failed: [Errno 13]") and len(shown) <= 60, shown
+        return shown
+
+
+@test(PE, "The tab bar is full")
+def _() -> str:
+    with kitty("a", columns=60) as k:
+        k.goto("a")
+        for _i in range(11):
+            k.action("new_tab_with_cwd")
+        assert wait(lambda: len(k.session_tabs("a")) == 12)
+        idle(k)
+        assert "Sessions" not in k.tab_bar(), k.tab_bar()
+        k.save()
+        shown = k.tab_bar()
+        assert "✓ Saved 1 session" in shown and "a" in shown, shown
+        return shown
+
+
+# ── shortcut-hints ────────────────────────────────────────────────────────────
+
+HINTS = "Rename tab ⌘⇧I   Prev / next tab ⌘⇧[ ]   New tab ⌘T   Save sessions ⌘S"
+
+
+@test(SH, "Default shortcuts", "Split windows")
+def _() -> str:
+    with kitty(hints=True, columns=200) as k:
+        eq(k.title_bars(), [HINTS])
+        k.action("launch")
+        assert wait(lambda: len(k.windows()) == 2)
+        k.rc("resize-os-window", "--width", "200", "--height", "60", check=False)
+        first, second = k.title_bars()
+        assert first.startswith("title ") and second.startswith("Rename tab"), (first, second)
+        return f"{HINTS} / {first}"
+
+
+@test(SH, "A remapped and an unmapped action")
+def _() -> str:
+    with kitty(hints=True, config="map cmd+e set_tab_title\nmap cmd+s\n") as k:
+        [line] = k.title_bars()
+        assert line.startswith("Rename tab ⌘E") and "Save" not in line, line
+        return line
+
+
+@test(SH, "Narrow window")
+def _() -> str:
+    with kitty(hints=True, columns=50) as k:
+        [line] = k.title_bars()
+        eq(line, "Rename tab ⌘⇧I   Prev / next tab ⌘⇧[ ]")
+        return line
 
 
 # ── beyond the specs' scenarios ───────────────────────────────────────────────
@@ -1032,6 +1170,20 @@ def _() -> str:
         assert wait(restored), k.tabs()
         assert "logs" in tab_bar(k), tab_bar(k)
         return "three tabs, directory, program and title"
+
+
+@test("extra", "The session button works after reloading the config")
+def _() -> str:
+    with kitty() as k:
+        for _i in range(2):
+            k.rc("load-config")
+        time.sleep(0.5)
+        bar = k.tab_bar()
+        k.click(bar.index("Sessions"))
+        assert wait(lambda: pickers(k)), "the picker did not open"
+        time.sleep(0.5)
+        eq(pickers(k), 1)
+        return "one click opens one picker"
 
 
 @test("extra", "The open picker is not saved")

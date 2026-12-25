@@ -73,7 +73,7 @@ tab_bar_style custom
 tab_powerline_style round
 tab_bar_min_tabs 1
 
-# Save the active session with a notification.
+# Save all open sessions. The result is shown in the tab bar and as a notification.
 map cmd+s kitten $HOME/.config/kitty/easy-session-manager/watcher.py save-active-session-with-notification
 
 # Open the session switcher in an overlay window.
@@ -146,6 +146,10 @@ Session names may contain spaces. A name is refused (with the reason shown) if i
 
 `tab_bar.py` is intended to be used as kitty's custom tab bar file. It draws a session block before the regular tabs. The block takes at most half of the tab bar; a longer session name is cut with `…`.
 
+At the right end it shows a button, `Sessions ⌘⇧S`, that opens the switcher when clicked. The shortcut is read from your key mappings. The button is hidden while the tabs need the space. kitty has no official way to react to clicks in a custom tab bar, so a future kitty version may break the click; the shortcut keeps working. The button needs `tab_bar_align left` (the default) and a horizontal tab bar.
+
+After a save, the same place shows the result for about three seconds, for example `✓ Saved 2 sessions`.
+
 Relevant kitty config:
 
 ```conf
@@ -160,7 +164,22 @@ tab_bar_min_tabs 1
 
 The watcher saves each loaded session with a `.kitty-session` filename and uses kitty's `save_as_session` behavior with foreground process tracking enabled.
 
-Both the save key (`cmd+s`) and quitting kitty save **all** loaded named sessions, not only the active one. Tabs that belong to no session are not saved. If saving fails, quitting is stopped and a notification shows the reason. A notification that cannot be shown stops nothing.
+Both the save key (`cmd+s`) and quitting kitty save **all** loaded named sessions, not only the active one. Tabs that belong to no session are not saved. If saving fails, quitting is stopped and a notification shows the reason. A notification that cannot be shown stops nothing. macOS hides notifications while a Focus such as Do Not Disturb is on; the result in the tab bar is shown anyway.
+
+### Shortcut Line (optional)
+
+`extras/shortcut-hints/window_title_bar.py` is not part of the session manager. It shows basic tab shortcuts in a line at the bottom of the window: rename, previous and next, new tab, save. It only displays them; clicking does nothing. It takes one row, and each split window has its own.
+
+```sh
+ln -s easy-session-manager/extras/shortcut-hints/window_title_bar.py ~/.config/kitty/window_title_bar.py
+```
+
+```conf
+window_title_bar bottom
+window_title_bar_min_windows 1
+window_title_bar_align left
+window_title_template "{custom}"
+```
 
 ## Tests
 
@@ -181,12 +200,15 @@ cargo build --release && python3 tests/e2e/run.py
 ├── LICENSE
 ├── README.md
 ├── assets/
+├── extras/
+│   └── shortcut-hints/
 ├── openspec/
 ├── src/
 │   ├── main.rs
 │   ├── sessions.rs
 │   └── ui.rs
 ├── tests/
+├── shortcuts.py
 ├── tab_bar.py
 └── watcher.py
 ```
