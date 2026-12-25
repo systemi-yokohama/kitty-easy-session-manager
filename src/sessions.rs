@@ -204,29 +204,81 @@ fn name_conflict(name: &str) -> Option<String> {
     }
 }
 
-/// Returns true when the picker should exit: the session was created and switched to.
-pub fn create_session(dir: &Path) -> bool {
-    let input = prompt("New session name: ");
+/// Ask for the name of a new session. If it cannot be used, say why and return None.
+fn ask_new_name(dir: &Path, question: &str) -> Option<String> {
+    let input = prompt(question);
     if input.trim().is_empty() {
-        return false;
+        return None;
     }
-    let name = match validate_session_name(&input) {
-        Ok(name) => name,
-        Err(reason) => {
-            show_message(&reason);
-            return false;
+    let refused = match validate_session_name(&input) {
+        Ok(name) if dir.join(session_filename(&name)).exists() => {
+            format!("Session '{}' already exists.", name)
         }
+        Ok(name) => match name_conflict(&name) {
+            None => return Some(name),
+            Some(reason) => reason,
+        },
+        Err(reason) => reason,
     };
-    let filename = session_filename(&name);
-    let path = dir.join(&filename);
-    if path.exists() {
-        show_message(&format!("Session '{}' already exists.", name));
-        return false;
+    show_message(&refused);
+    None
+}
+
+/// Run a command of watcher.py inside kitty, for the window the picker is in.
+fn run_in_kitty(command: &str, args: &[&str]) -> Result<(), String> {
+    // This program is <repository>/target/release/kitty-esm-switcher.
+    let script = std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .ok()
+        .and_then(|exe| Some(exe.ancestors().nth(3)?.join("watcher.py")))
+        .filter(|path| path.is_file())
+        .ok_or("Could not find watcher.py next to the switcher.")?;
+    let window = std::env::var("KITTY_WINDOW_ID").map_err(|_| "Not running in kitty.")?;
+    let output = kitten_command()
+        .args(["@", "action", "kitten"])
+        .arg(quote_action_arg(&script.to_string_lossy()))
+        .args([command, &window])
+        .args(args.iter().map(|arg| quote_action_arg(arg)))
+        .output()
+        .map_err(|err| format!("Could not run kitten: {}.", err))?;
+    if output.status.success() {
+        return Ok(());
     }
-    if let Some(reason) = name_conflict(&name) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reason = stderr.trim();
+    Err(reason.strip_prefix("Error: ").unwrap_or(reason).to_string())
+}
+
+/// Turn the session-less tabs around the picker into a session, keeping everything running.
+/// Returns true when the picker should exit.
+pub fn save_tabs_as_session(dir: &Path) -> bool {
+    if let Err(reason) = run_in_kitty("check-session-less", &[]) {
         show_message(&reason);
         return false;
     }
+    let Some(name) = ask_new_name(dir, "Save these tabs as session: ") else {
+        return false;
+    };
+    let result = run_in_kitty("save-tabs-as-session", &[&name]).and_then(|_| {
+        if wait_until(|| in_session(&name) == Ok(true)) {
+            Ok(())
+        } else {
+            Err("kitty did not change the tabs.".to_string())
+        }
+    });
+    if let Err(reason) = &result {
+        show_message(&format!("Could not save '{}': {}", name, reason));
+    }
+    result.is_ok()
+}
+
+/// Returns true when the picker should exit: the session was created and switched to.
+pub fn create_session(dir: &Path) -> bool {
+    let Some(name) = ask_new_name(dir, "New session name: ") else {
+        return false;
+    };
+    let filename = session_filename(&name);
+    let path = dir.join(&filename);
     // Minimal session: one tab + launch (opens default shell).
     // "launch" with no args uses kitty's configured shell.
     // The kitty-unserialize-data form in saved sessions is for

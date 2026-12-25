@@ -223,6 +223,112 @@ def _() -> str:
         return "reason shown, picker stays"
 
 
+def ask_save_as(k: Kitty, name: str) -> Picker:
+    p = k.picker()
+    p.key("ctrl+s")
+    p.expect("Save these tabs as session:")
+    p.enter(name)
+    return p
+
+
+@test(SW, "Keep the current work", "The new session is an ordinary session")
+def _() -> str:
+    with kitty("docker") as k:
+        k.run("echo KEEP-$((1+1))")
+        busy(k)
+        k.action("new_tab_with_cwd")
+        assert wait(lambda: len(k.tabs()) == 2)
+        idle_tab = k.active_tab()["id"]
+        assert wait(lambda: k.active_tab()["windows"][0]["at_prompt"])
+        before = [(t["id"], t["windows"][0]["pid"]) for t in k.tabs()]
+        window = k.tabs()[0]["windows"][0]["id"]
+        ask_save_as(k, "work $1 日本").expect_closed()
+        name = "work $1 日本"
+        eq([(t["id"], t["windows"][0]["pid"]) for t in k.tabs()], before)
+        eq(k.session_tabs(name), [t for t, _pid in before])
+        assert "KEEP-2" in k.rc("get-text", "--match", f"id:{window}", "--extent=all").stdout
+        content = k.read(name)
+        assert content.count("new_tab") == 2 and "sleep 987" in content, content
+        assert "kitty-esm-switcher" not in content, content
+        eq(tab_bar(k), [f"\ue257 {name}", "sleep", "new tab"])
+        eq(right_end(k), f"✓ Saved as {name}")
+        k.goto("docker")
+        p = k.picker()
+        p.select(name)
+        p.enter()
+        p.expect_closed()
+        eq((k.active_tab()["id"], k.session_tabs(name)), (idle_tab, [t for t, _pid in before]))
+        k.action("new_tab_with_cwd")
+        assert wait(lambda: len(k.session_tabs(name)) == 3)
+        assert "Saved 2 " in saved(k)
+        eq(k.read(name).count("new_tab"), 3)
+        return "same tabs and processes, saved, ordinary afterwards"
+
+
+@test(SW, "Other tabs stay as they are")
+def _() -> str:
+    with kitty("docker") as k:
+        first = k.active_tab()["id"]
+        k.goto("docker")
+        docker = k.session_tabs("docker")
+        k.rc("launch", "--type=os-window", "--add-to-session=!")
+        assert wait(lambda: len(k.tabs()) == 3)
+        other = next(t["id"] for t in k.tabs() if t["id"] not in [first, *docker])
+        k.rc("focus-tab", "--match", f"id:{first}")
+        p = k.picker()
+        host = next(t["id"] for t in k.tabs() for w in t["windows"] if w["id"] == p.window)
+        p.key("ctrl+s")
+        p.expect("Save these tabs as session:")
+        p.enter("work")
+        p.expect_closed()
+        # A hidden kitty may keep the focus in either OS window; the picker's one counts.
+        inside, outside = (first, other) if host == first else (other, first)
+        eq((k.session_tabs("work"), k.session_tabs("")), ([inside], [outside]))
+        eq((k.session_tabs("docker"), k.read("docker")), (docker, ONE_TAB))
+        return "only the tab in the picker's OS window changed"
+
+
+@test(SW, "Already in a session")
+def _() -> str:
+    with kitty("docker") as k:
+        k.goto("docker")
+        p = k.picker()
+        p.key("ctrl+s")
+        p.expect("This tab already belongs to 'docker'. Press Enter")
+        p.enter()
+        p.expect_list()
+        eq((k.files(), len(k.session_tabs(""))), (["docker.kitty-session"], 1))
+        return "says so, nothing changed"
+
+
+@test(SW, "The name cannot be used")
+def _() -> str:
+    with kitty("docker") as k:
+        ask_save_as(k, "").expect_list()
+        for name, reason in (("docker", "Session 'docker' already exists."), ("a/b", "a slash")):
+            p = ask_save_as(k, name)
+            p.expect(reason)
+            p.enter()
+            p.expect_list()
+            p.key("escape")
+            p.expect_closed()
+        eq((k.files(), k.read("docker")), (["docker.kitty-session"], ONE_TAB))
+        eq(len(k.session_tabs("")), len(k.tabs()))
+        return "nothing changed"
+
+
+@test(SW, "The tabs cannot be saved")
+def _() -> str:
+    with kitty("docker") as k:
+        k.sessions.chmod(0o555)
+        p = ask_save_as(k, "work")
+        p.expect("Could not save 'work': [Errno 13]")
+        p.enter()
+        p.expect_list()
+        eq((k.files(), len(k.session_tabs("work"))), (["docker.kitty-session"], 0))
+        return "reason shown, tabs without a session"
+
+
 @test(SW, "Rename is ignored on the pseudo entry")
 def _() -> str:
     with kitty("a") as k:

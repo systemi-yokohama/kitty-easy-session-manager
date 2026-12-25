@@ -3,7 +3,7 @@ mod ui;
 
 use sessions::{
     create_session, delete_session, goto_no_session, goto_session, list_sessions, rename_session,
-    session_dir, session_filename, NO_SESSION,
+    save_tabs_as_session, session_dir, session_filename, NO_SESSION,
 };
 use ui::{fatal, run_fzf, show_message};
 
@@ -19,6 +19,13 @@ fn main() {
         if key == "ctrl-n" {
             if create_session(&dir) {
                 // Switched to the new session; the picker's overlay is in the tab we left.
+                break;
+            }
+            continue;
+        }
+
+        if key == "ctrl-s" {
+            if save_tabs_as_session(&dir) {
                 break;
             }
             continue;
