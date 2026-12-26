@@ -8,4 +8,5 @@
 4. Run `sleep 100` in `check`, open the picker and delete `check` with `Ctrl-d` and `y`. No second question appears, and you are back in the previous session.
 5. With two OS windows open, each showing a different session, delete the session you are in. You land in the other session, and its OS window comes to the front.
 6. Click `Sessions ⌘⇧S` at the right end of the tab bar with the mouse. The picker opens. Dragging and double-clicking tabs still works.
-7. With the optional shortcut line enabled, the bottom of the window shows `Rename tab ⌘⇧I` and the other shortcuts on the window's background color.
+7. In a window without a session, run something, open the picker, press `Ctrl-s` and enter a name. The tab bar changes from `no session` to that name at once and the program keeps running.
+8. With the optional shortcut line enabled, the bottom of the window shows `Rename tab ⌘⇧I` and the other shortcuts on the window's background color.

@@ -127,7 +127,8 @@ target/release/kitty-esm-switcher
 The picker lists `[No Session]` first and then the saved sessions, sorted without regard to upper and lower case. It supports:
 
 - `Enter`: open the selected session. Selecting `[No Session]` focuses a tab that does not belong to any session, such as the tabs kitty opened at startup. If there is none, it opens one in the current directory.
-- `Ctrl-n`: create a new session (prompts for a name) and switch to it
+- `Ctrl-n`: create a new, empty session (prompts for a name) and switch to it
+- `Ctrl-s`: save the tabs you are working in as a session (prompts for a name). It turns all session-less tabs of the current window into that session. Running programs and scrollback are kept. In a tab that already belongs to a session it only says so.
 - `Ctrl-r`: rename the selected session. A session that is not open only has its file renamed. For an open session you are warned first: its tabs are closed and re-opened from a saved snapshot under the new name (running programs are started again, scrollback is lost). If re-opening fails, the rename is undone. Changing only upper and lower case works too.
 - `Ctrl-d`: delete the selected session (asks for confirmation). Its file is removed and its open tabs are closed, together with the programs running in them. If you are in that session, you are first moved to the most recent session that is still open, or to `[No Session]` if there is none. It is refused when there is no other tab to move to.
 - `Esc`: close the picker

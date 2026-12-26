@@ -6,6 +6,7 @@ kitty's modules exist only inside kitty, so the few names used are replaced by s
 import re
 import runpy
 import sys
+import tempfile
 import types
 import unicodedata
 import unittest
@@ -88,6 +89,51 @@ class Watcher(unittest.TestCase):
             boss.save_as_session.side_effect = PermissionError("denied")
             self.watcher["on_quit"](boss, None, data)
             self.assertTrue(data["aborted"])
+
+    def save_as(self, name: str, **boss_options: object) -> tuple[list, Exception | None]:
+        def item(session: str, windows: tuple = ()) -> mock.MagicMock:
+            result = mock.MagicMock(created_in_session_name=session)
+            result.__iter__.side_effect = lambda: iter(windows)
+            return result
+
+        windows = [item(""), item("other"), item("a"), item("")]
+        picker = windows[3]
+        picker.id = 1
+        tabs = [item("", (windows[0], windows[1], picker)), item("a", (windows[2],))]
+        tabs[0].tab_manager_ref.return_value = tabs
+        picker.tabref.return_value, windows[2].tabref.return_value = tabs
+        boss = mock.Mock(window_id_map={1: picker, 3: windows[2]}, **boss_options)
+        session = types.ModuleType("kitty.session")
+        session.append_to_session_history = mock.Mock()
+        session.seen_session_paths = {}
+        error = None
+        with mock.patch.dict(sys.modules, {"kitty.session": session}):
+            try:
+                self.watcher["save_tabs_as_session"](boss, 3 if name == "in a" else 1, name)
+            except Exception as err:
+                error = err
+        return [i.created_in_session_name for i in tabs + windows], error
+
+    def test_saving_tabs_changes_only_those_without_a_session(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            sessions = Path(directory)
+            self.watcher["save_session"].__globals__["sessions_dir"] = sessions
+
+            def write(*args: str) -> None:
+                Path(args[-1]).write_text("")
+
+            names, error = self.save_as("new", save_as_session=write)
+            self.assertEqual((names, error), (["new", "a", "new", "other", "a", ""], None))
+            unchanged = ["", "a", "", "other", "a", ""]
+            for name, options in (
+                ("new", {}),  # exists now
+                ("in a", {}),
+                ("b", {"save_as_session": mock.Mock(side_effect=PermissionError("denied"))}),
+                ("c", {}),  # kitty writes nothing
+            ):
+                names, error = self.save_as(name, **options)
+                self.assertEqual(names, unchanged)
+                self.assertIsNotNone(error, name)
 
     def test_nothing_is_saved_before_the_quit_is_confirmed(self) -> None:
         boss = mock.Mock(all_loaded_session_names=["a"])

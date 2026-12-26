@@ -32,8 +32,8 @@ pub fn run_fzf(items: &[String]) -> Result<(String, String), String> {
             "--layout=reverse",
             "--border=rounded",
             "--height=40%",
-            "--expect=ctrl-n,ctrl-r,ctrl-d",
-            "--header=enter:open, ctrl-n:create new, ctrl-r:rename, ctrl-d:delete, esc: quit",
+            "--expect=ctrl-n,ctrl-s,ctrl-r,ctrl-d",
+            "--header=enter:open, ctrl-n:new, ctrl-s:save as session, ctrl-r:rename, ctrl-d:delete, esc:quit",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
